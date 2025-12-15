@@ -1,0 +1,146 @@
+﻿using GPSTracking.Api.Data;
+using GPSTracking.Api.Models;
+using MQTTnet;
+using MQTTnet.Client;
+using MQTTnet.Extensions.ManagedClient;
+using Microsoft.EntityFrameworkCore;
+using System.Text;
+using System.Text.Json;
+using System.Collections.Concurrent;
+
+namespace GPSTracking.Api.Services
+{
+    // BackgroundService = template from Microsoft which is running always
+    public class MqttWorker : BackgroundService
+    {
+        private readonly IManagedMqttClient _mqttClient;
+
+        // with every message we get a new connection to the database
+        private readonly IServiceScopeFactory _scopeFactory;
+
+        // part of the Coordinates waiting for the other part
+        private static ConcurrentDictionary<string, PendingGps> _buffer = new();
+
+        public MqttWorker(IServiceScopeFactory scopeFactory)
+        {
+            // create MQTT-Client
+            _mqttClient = new MqttFactory().CreateManagedMqttClient();
+            _scopeFactory = scopeFactory;
+        }
+
+        // this method runs as the backend starts 
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            // for testing: public Server from HiveMQ
+            var mqttClientOptions = new MqttClientOptionsBuilder()
+                .WithTcpServer("broker.hivemq.com")
+                .Build();
+
+            var managedClientOptions = new ManagedMqttClientOptionsBuilder()
+                .WithClientOptions(mqttClientOptions)
+                .Build();
+
+            // what has to be done if a message is received 
+            _mqttClient.ApplicationMessageReceivedAsync += ProcessMessage;
+
+            await _mqttClient.StartAsync(managedClientOptions);
+
+            // what did we receive within fhdw/tracking
+            await _mqttClient.SubscribeAsync("fhdw/tracking/#");
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                await Task.Delay(1000, stoppingToken);
+            }
+        }
+
+        private async Task ProcessMessage(MqttApplicationMessageReceivedEventArgs e)
+        {
+            var payloadText = Encoding.UTF8.GetString(e.ApplicationMessage.PayloadSegment.ToArray());
+            Console.WriteLine($"[MQTT] Rohdaten: {payloadText}");
+
+            try
+            {
+                // convert json in an object
+                var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                var data = JsonSerializer.Deserialize<StihlPayloadDto>(payloadText, options);
+
+                if (data == null || string.IsNullOrEmpty(data.TP)) return;
+
+                // put in buffer or refresh
+                var pending = _buffer.GetOrAdd(data.TP, new PendingGps());
+
+                // put data in
+                if (data.Tag == "Lat") pending.Lat = data.Val / 10000000.0;
+                if (data.Tag == "Lon") pending.Lon = data.Val / 10000000.0;
+
+                // save the timestamp
+                pending.LastUpdate = DateTime.UtcNow;
+
+                Console.WriteLine($" Puffer für {data.TP}: Lat={pending.Lat}, Lon={pending.Lon}");
+
+                // check for both coordinates 
+                if (pending.Lat.HasValue && pending.Lon.HasValue)
+                {
+                    // yes --> save
+                    await SaveToDatabase(data.TP, pending.Lat.Value, pending.Lon.Value);
+
+                    // clear the buffer for the next coordinates
+                    pending.Lat = null;
+                    pending.Lon = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($" !!! Fehler: {ex.Message}");
+            }
+        }
+
+        private async Task SaveToDatabase(string topicId, double lat, double lon)
+        {
+            using (var scope = _scopeFactory.CreateScope())
+            {
+                var dbContext = scope.ServiceProvider.GetRequiredService<TrackingDbContext>();
+
+                // searching for the correct vehicle
+                var vehicle = await dbContext.Vehicles
+                    .FirstOrDefaultAsync(v => v.MqttTopicId == topicId);
+
+                if (vehicle != null)
+                {
+                    var newCoordinate = new GpsCoordinate
+                    {
+                        Latitude = lat,
+                        Longitude = lon,
+                        Timestamp = DateTime.UtcNow,
+                        VehicleId = vehicle.Id
+                    };
+
+                    dbContext.GpsCoordinates.Add(newCoordinate);
+                    await dbContext.SaveChangesAsync();
+                    Console.WriteLine("Koordinate in DB gespeichert");
+                }
+                else
+                {
+                    Console.WriteLine($"Fahrzeug mit ID '{topicId}' nicht in der Datenbank gefunden");
+                }
+            }
+        }
+    }
+
+    // helping class for buffer
+    public class PendingGps
+    {
+        public double? Lat { get; set; }
+        public double? Lon { get; set; }
+        public DateTime LastUpdate { get; set; }
+    }
+
+    // json from STIHL
+    public class StihlPayloadDto
+    {
+        public string? TP { get; set; }
+        public string? Tag { get; set; }
+        public long Val { get; set; }
+    }
+}
