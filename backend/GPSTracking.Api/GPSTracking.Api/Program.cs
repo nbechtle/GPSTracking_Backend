@@ -2,6 +2,17 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// CORS client
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowAll", policy =>
+    {
+        policy.AllowAnyOrigin()     // everyone has access
+              .AllowAnyMethod()     // allow GET, POST, PUT, DELETE 
+              .AllowAnyHeader();    // allow any header
+    });
+});
+
 // getting address from database from appsetting.json
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 
@@ -29,6 +40,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+app.UseCors("AllowAll");
 
 app.UseAuthorization();
 
