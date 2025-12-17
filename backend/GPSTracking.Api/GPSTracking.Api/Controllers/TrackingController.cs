@@ -5,61 +5,88 @@ using Microsoft.EntityFrameworkCore;
 
 namespace GPSTracking.Api.Controllers
 {
-    // address of the API
+    // Base address of the API: /api/Tracking
     [Route("api/[controller]")]
     [ApiController]
     public class TrackingController : ControllerBase
     {
         private readonly TrackingDbContext _context;
 
-        // getting the database connection
+        // Constructor: Injecting the database connection
         public TrackingController(TrackingDbContext context)
         {
             _context = context;
-
         }
 
-        // endpoint gives back a list of vehicles
+        // GET: api/Tracking/vehicles
+        // Endpoint that returns a list of vehicles INCLUDING their latest GPS position
         [HttpGet("vehicles")]
-        public async Task<ActionResult<IEnumerable<Vehicle>>> GetVehicles()
+        public async Task<IActionResult> GetVehicles()
         {
-            // query the database for all vehicles and making a list out of it
-            return await _context.Vehicles.ToListAsync();
+            // We use LINQ to join the Vehicles table with the latest entry from GpsCoordinates
+            var vehiclesWithLocation = await _context.Vehicles
+                .Select(v => new
+                {
+                    v.Id,
+                    v.Name,
+                    v.MqttTopicId,
+                    // Subquery: Find the newest coordinate for this vehicle
+                    LatestData = _context.GpsCoordinates
+                        .Where(g => g.VehicleId == v.Id)
+                        .OrderByDescending(g => g.Timestamp)
+                        .FirstOrDefault()
+                })
+                .Select(result => new
+                {
+                    // Flatten the result into a clean JSON object for the frontend
+                    result.Id,
+                    result.Name,
+                    result.MqttTopicId,
+                    // If data exists, take it; otherwise return null
+                    Latitude = result.LatestData != null ? result.LatestData.Latitude : (double?)null,
+                    Longitude = result.LatestData != null ? result.LatestData.Longitude : (double?)null,
+                    Timestamp = result.LatestData != null ? result.LatestData.Timestamp : (DateTime?)null
+                })
+                .ToListAsync();
+
+            return Ok(vehiclesWithLocation);
         }
 
-        // endpoint to create an entry for a new vehicle
+        // POST: api/Tracking/vehicle
+        // Endpoint to create an entry for a new vehicle
         [HttpPost("vehicle")]
         public async Task<ActionResult<Vehicle>> CreateVehicle(Vehicle vehicle)
         {
-            // put the new vehicle into the database
+            // Add the new vehicle to the DbSet
             _context.Vehicles.Add(vehicle);
 
-            // safe this action --> now the SQL-command INSERT will be done
+            // Save changes to the database (SQL INSERT)
             await _context.SaveChangesAsync();
 
             return Ok(vehicle);
         }
 
-        // GET: api/tracking/vehicle/history
-        // this point produces the GPS data to the frontend 
-        [HttpGet("vehicle/{id}/history")]
+        // GET: api/Tracking/history/{id}
+        // Endpoint to get the route history for a specific vehicle
+        [HttpGet("history/{id}")]
         public async Task<ActionResult<IEnumerable<GpsCoordinate>>> GetHistory(int id)
         {
-            // check if the vehicle excists
+            // Check if the vehicle exists
             var vehicle = await _context.Vehicles.FindAsync(id);
             if (vehicle == null)
             {
-                return NotFound("Fahrzeug nicht gefunden");
+                return NotFound("Vehicle not found");
             }
 
-            // getting the coordinates from the database 
-            // sort for time (newest first) the last 100 
+            // Get coordinates from the database
+            // Sorted by time (newest first), limited to the last 100 points
             var history = await _context.GpsCoordinates
                 .Where(c => c.VehicleId == id)
                 .OrderByDescending(c => c.Timestamp)
                 .Take(100)
                 .ToListAsync();
-            return history;
+
+            return Ok(history);
         }
     }
 }
