@@ -124,7 +124,7 @@ namespace GPSTracking.Api.Services
                         {
                             Latitude = lat,
                             Longitude = lon,
-                            Timestamp = germanTime, 
+                            Timestamp = germanTime,
                             VehicleId = vehicle.Id
                         };
 
@@ -136,7 +136,7 @@ namespace GPSTracking.Api.Services
                     {
                         // Fallback
                         Console.WriteLine("Zeitzone nicht gefunden, nutze UTC.");
-                       
+
                     }
                 }
                 else
@@ -148,17 +148,18 @@ namespace GPSTracking.Api.Services
 
         // helping class for buffer
         public class PendingGps
-    {
-        public double? Lat { get; set; }
-        public double? Lon { get; set; }
-        public DateTime LastUpdate { get; set; }
-    }
+        {
+            public double? Lat { get; set; }
+            public double? Lon { get; set; }
+            public DateTime LastUpdate { get; set; }
+        }
 
-    // json from STIHL
-    public class StihlPayloadDto
-    {
-        public string? TP { get; set; }
-        public string? Tag { get; set; }
-        public long Val { get; set; }
+        // json from STIHL
+        public class StihlPayloadDto
+        {
+            public string? TP { get; set; }
+            public string? Tag { get; set; }
+            public long Val { get; set; }
+        }
     }
 }
