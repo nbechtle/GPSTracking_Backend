@@ -108,17 +108,36 @@ namespace GPSTracking.Api.Services
 
                 if (vehicle != null)
                 {
-                    var newCoordinate = new GpsCoordinate
-                    {
-                        Latitude = lat,
-                        Longitude = lon,
-                        Timestamp = DateTime.UtcNow,
-                        VehicleId = vehicle.Id
-                    };
+                    // define German time
+                    // for lokal Windows 
+                    string timeZoneId = "W. Europe Standard Time";
 
-                    dbContext.GpsCoordinates.Add(newCoordinate);
-                    await dbContext.SaveChangesAsync();
-                    Console.WriteLine("Koordinate in DB gespeichert");
+                    try
+                    {
+                        // try to find Time Zone 
+                        var germanTimeZone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+
+                        // create UTC into German Time Zone 
+                        var germanTime = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, germanTimeZone);
+
+                        var newCoordinate = new GpsCoordinate
+                        {
+                            Latitude = lat,
+                            Longitude = lon,
+                            Timestamp = germanTime, 
+                            VehicleId = vehicle.Id
+                        };
+
+                        dbContext.GpsCoordinates.Add(newCoordinate);
+                        await dbContext.SaveChangesAsync();
+                        Console.WriteLine($"Koordinate in DB gespeichert (Zeit: {germanTime})");
+                    }
+                    catch (TimeZoneNotFoundException)
+                    {
+                        // Fallback
+                        Console.WriteLine("Zeitzone nicht gefunden, nutze UTC.");
+                       
+                    }
                 }
                 else
                 {
@@ -126,10 +145,9 @@ namespace GPSTracking.Api.Services
                 }
             }
         }
-    }
 
-    // helping class for buffer
-    public class PendingGps
+        // helping class for buffer
+        public class PendingGps
     {
         public double? Lat { get; set; }
         public double? Lon { get; set; }
