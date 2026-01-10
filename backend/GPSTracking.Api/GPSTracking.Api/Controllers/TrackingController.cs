@@ -1,4 +1,6 @@
-﻿using GPSTracking.Api.Data;
+﻿// centerpiece of the API -> communication of frontend and backend 
+// loading the libraries 
+using GPSTracking.Api.Data;     
 using GPSTracking.Api.Models;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -6,14 +8,15 @@ using Microsoft.EntityFrameworkCore;
 namespace GPSTracking.Api.Controllers
 {
     // Base address of the API: /api/Tracking
-    [Route("api/[controller]")]
+    [Route("api/[controller]")]  // [...] as a placeholder, name will be "Tracking" because of the name from the .cs
     [ApiController]
     public class TrackingController : ControllerBase
     {
+        // private variable _context for saving the key to the database 
         private readonly TrackingDbContext _context;
 
         // Constructor: Injecting the database connection
-        public TrackingController(TrackingDbContext context)
+        public TrackingController(TrackingDbContext context)  
         {
             _context = context;
         }
@@ -87,6 +90,29 @@ namespace GPSTracking.Api.Controllers
                 .ToListAsync();
 
             return Ok(history);
+        }
+        // DELETE: api/Tracking/vehicle/{id}
+        // Deleting a vehicle with all corresponding coordinates
+        [HttpDelete("vehicle/{id}")]
+        public async Task<IActionResult> DeleteVehicle(int id)
+        {
+            // search the vehicle 
+            var vehicle = await _context.Vehicles.FindAsync(id);
+            if (vehicle == null)
+            {
+                return NotFound("Vehicle not found");
+            }
+
+            // deleting the coordinates first within the database
+            var coordinates = _context.GpsCoordinates.Where(c => c.VehicleId == id);
+            _context.GpsCoordinates.RemoveRange(coordinates);
+
+            // deleting the corresponding vehicle
+            _context.Vehicles.Remove(vehicle);
+
+            await _context.SaveChangesAsync();
+
+            return Ok($"Vehicle with ID {id} and all the corresponding data has been deleted.");
         }
     }
 }

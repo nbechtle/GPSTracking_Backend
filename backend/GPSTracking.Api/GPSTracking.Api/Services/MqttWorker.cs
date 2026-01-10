@@ -1,4 +1,6 @@
-﻿using GPSTracking.Api.Data;
+﻿// actively waiting for signals from the vehicles 
+
+using GPSTracking.Api.Data;
 using GPSTracking.Api.Models;
 using MQTTnet;
 using MQTTnet.Client;
@@ -10,30 +12,39 @@ using System.Collections.Concurrent;
 
 namespace GPSTracking.Api.Services
 {
-    // BackgroundService = template from Microsoft which is running always
+    // BackgroundService = template from Microsoft which is always running 
     public class MqttWorker : BackgroundService
     {
-        private readonly IManagedMqttClient _mqttClient;
+        private readonly IManagedMqttClient _mqttClient; // Connection to the HiveMQ Website 
 
         // with every message we get a new connection to the database
         private readonly IServiceScopeFactory _scopeFactory;
 
+        // access to the configuration
+        private readonly IConfiguration _configuration;
+
         // part of the Coordinates waiting for the other part
         private static ConcurrentDictionary<string, PendingGps> _buffer = new();
 
-        public MqttWorker(IServiceScopeFactory scopeFactory)
+        public MqttWorker(IServiceScopeFactory scopeFactory, IConfiguration configuration)
         {
             // create MQTT-Client
             _mqttClient = new MqttFactory().CreateManagedMqttClient();
             _scopeFactory = scopeFactory;
+            _configuration = configuration;
         }
 
-        // this method runs as the backend starts 
+        // this method runs as soon as the backend starts 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            // reading the values from appsettings.json
+            var brokerAddress = _configuration["MqttSettings:BrokerAddress"];
+            var port = _configuration.GetValue<int>("MqttSettings:Port");
+            var topic = _configuration["MqttSettings:Topic"];
+
             // for testing: public Server from HiveMQ
             var mqttClientOptions = new MqttClientOptionsBuilder()
-                .WithTcpServer("broker.hivemq.com")
+                .WithTcpServer(brokerAddress, port)
                 .Build();
 
             var managedClientOptions = new ManagedMqttClientOptionsBuilder()
@@ -45,8 +56,8 @@ namespace GPSTracking.Api.Services
 
             await _mqttClient.StartAsync(managedClientOptions);
 
-            // what did we receive within fhdw/tracking
-            await _mqttClient.SubscribeAsync("fhdw/tracking/#");
+            // using the variable from the config
+            await _mqttClient.SubscribeAsync(topic);
 
             while (!stoppingToken.IsCancellationRequested)
             {
@@ -54,10 +65,12 @@ namespace GPSTracking.Api.Services
             }
         }
 
+        // this method calls up for every incoming message 
         private async Task ProcessMessage(MqttApplicationMessageReceivedEventArgs e)
         {
+            // transfer bytes and bits into readable text 
             var payloadText = Encoding.UTF8.GetString(e.ApplicationMessage.PayloadSegment.ToArray());
-            Console.WriteLine($"[MQTT] Rohdaten: {payloadText}");
+            Console.WriteLine($"[MQTT] Raw data: {payloadText}");
 
             try
             {
@@ -77,7 +90,7 @@ namespace GPSTracking.Api.Services
                 // save the timestamp
                 pending.LastUpdate = DateTime.UtcNow;
 
-                Console.WriteLine($" Puffer für {data.TP}: Lat={pending.Lat}, Lon={pending.Lon}");
+                Console.WriteLine($" Buffer for {data.TP}: Lat={pending.Lat}, Lon={pending.Lon}");
 
                 // check for both coordinates 
                 if (pending.Lat.HasValue && pending.Lon.HasValue)
@@ -92,7 +105,7 @@ namespace GPSTracking.Api.Services
             }
             catch (Exception ex)
             {
-                Console.WriteLine($" !!! Fehler: {ex.Message}");
+                Console.WriteLine($" !!! Error: {ex.Message}");
             }
         }
 
@@ -130,18 +143,18 @@ namespace GPSTracking.Api.Services
 
                         dbContext.GpsCoordinates.Add(newCoordinate);
                         await dbContext.SaveChangesAsync();
-                        Console.WriteLine($"Koordinate in DB gespeichert (Zeit: {germanTime})");
+                        Console.WriteLine($"Coordinate saved into the database (Time: {germanTime})");
                     }
                     catch (TimeZoneNotFoundException)
                     {
                         // Fallback
-                        Console.WriteLine("Zeitzone nicht gefunden, nutze UTC.");
+                        Console.WriteLine("Timezone not found, use UTC.");
 
                     }
                 }
                 else
                 {
-                    Console.WriteLine($"Fahrzeug mit ID '{topicId}' nicht in der Datenbank gefunden");
+                    Console.WriteLine($"Vehicle with ID '{topicId}' is not found within the database");
                 }
             }
         }

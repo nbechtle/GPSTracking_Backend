@@ -1,8 +1,10 @@
+// main entry point of the whole application
+
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// CORS client
+// CORS client to bypass security issues with different ports between backend and frontend 
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowAll", policy =>
@@ -20,7 +22,7 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 builder.Services.AddDbContext<GPSTracking.Api.Data.TrackingDbContext>(options =>
     options.UseSqlServer(connectionString));
 
-// register Background operation
+// register Background operation -> enables the MQTT-messages 
 builder.Services.AddHostedService<GPSTracking.Api.Services.MqttWorker>();
 
 // Add services to the container.
